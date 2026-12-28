@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Подходы</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Подходы">
+<meta name="theme-color" content="#0c0f15">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main></main>
+<div class="dock">
+  <div id="live"></div>
+  <nav class="tabs">
+    <button type="button" data-act="tab" data-id="hero"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.6"/><path d="M5 11c2-1.8 4.3-2.2 7-2.2s5 .4 7 2.2M9 9.5V21M15 9.5V21M9 15h6"/></svg>Герой</button>
+    <button type="button" data-act="tab" data-id="history"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M8.5 3v4M15.5 3v4M9 15l2 2 4-4"/></svg>История</button>
+    <button type="button" data-act="tab" data-id="progress"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 5H4.5c0 3 1 4.5 3.7 4.8M16 5h3.5c0 3-1 4.5-3.7 4.8M12 13v4M8.5 20h7"/></svg>Прогресс</button>
+  </nav>
+</div>
+<dialog id="sheet"></dialog>
+<div id="toast" role="status"></div>
+<input type="file" id="import-file" accept=".json,application/json" hidden>
+<script type="module" src="app.js"></script>
+</body>
+</html>
