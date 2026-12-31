@@ -1,9 +1,9 @@
 // Офлайн-режим: сразу отдаём копию из кэша, а в фоне скачиваем свежую.
 // Новые файлы включаются все вместе при следующем запуске, чтобы старые и новые не смешались.
 // Добавляешь файл в FILES — увеличь номер в CACHE.
-const CACHE = 'podhody-hero-v1'; // кэш тоже общий: приставка не должна совпадать с соседними сайтами
+const CACHE = 'podhody-hero-v2'; // кэш тоже общий: приставка не должна совпадать с соседними сайтами
 const NEXT = `${CACHE}-next`;
-const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'logic.js', 'body.js', 'store.js', 'workout.js', 'game.js', 'hero-mesh.js', 'hero3d.js', 'platform.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png'];
+const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'logic.js', 'body.js', 'store.js', 'workout.js', 'game.js', 'hero.js', 'platform.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'heroes/eyes-color.jpg', 'heroes/female.bin', 'heroes/hair-female-color.jpg', 'heroes/hair-male-color.jpg', 'heroes/male.bin', 'heroes/moves.bin', 'heroes/peasant-color.jpg', 'heroes/peasant-normal.jpg', 'heroes/peasant-orm.jpg', 'heroes/ranger-color.jpg', 'heroes/ranger-normal.jpg', 'heroes/ranger-orm.jpg', 'heroes/skin-female-color.jpg', 'heroes/skin-female-normal.jpg', 'heroes/skin-male-color.jpg', 'heroes/skin-male-normal.jpg'];
 
 /** addAll записывает либо все файлы, либо ни одного. */
 const download = async (name) =>

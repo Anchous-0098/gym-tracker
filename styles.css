@@ -64,16 +64,22 @@ button:active:not(:disabled) { opacity: .65; }
 .level { flex: none; margin-left: auto; color: var(--r); font-weight: 750; font-variant-numeric: tabular-nums; }
 
 #stage {
-  position: relative; height: clamp(320px, 52dvh, 520px); margin: 6px -16px 0; overflow: hidden; transition: height .3s;
+  position: relative; isolation: isolate; height: clamp(330px, 54dvh, 560px); margin: 6px -16px 0; overflow: hidden; transition: height .3s;
   background: radial-gradient(ellipse 58% 50% at 50% 44%, color-mix(in srgb, var(--r) 20%, transparent), transparent);
 }
 #stage.focus { height: clamp(240px, 36dvh, 380px); }
-#stage::before { /* площадка под ногами */
-  content: ''; position: absolute; left: 50%; bottom: 0; width: 250px; height: 46px; translate: -50% 0; border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--r) 70%, transparent);
-  background: radial-gradient(closest-side, #05070b 35%, color-mix(in srgb, var(--r) 28%, transparent)); transition: opacity .3s;
+#stage::after { /* пока модели загружаются */
+  content: 'Герой собирается…'; position: absolute; inset: 0; display: grid; place-items: center; color: var(--soft); font-size: 15px; pointer-events: none; z-index: -1;
 }
-#stage.focus::before { opacity: 0; }
+#stage:has(canvas.ready, figure)::after { content: none; }
+#stage.choose { height: clamp(230px, calc(100dvh - 400px), 620px); }
+.choose-title { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.choosing .dock { display: none; }
+.choosing main { padding-bottom: calc(env(safe-area-inset-bottom) + 20px); }
+.switch { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; margin-top: 10px; padding: 4px; border-radius: 16px; background: var(--card); }
+.switch button { min-height: 46px; border-radius: 12px; font-weight: 600; }
+.switch [aria-pressed=true] { background: var(--r); color: var(--on); }
+.about { min-height: 44px; margin-top: 12px; color: var(--soft); font-size: 15px; text-align: center; }
 #stage canvas { position: relative; display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; opacity: 0; transition: opacity .4s; }
 #stage canvas.ready { opacity: 1; }
 .flip { position: absolute; right: 12px; bottom: 10px; width: 48px; height: 48px; border-radius: 50%; background: var(--raise); }

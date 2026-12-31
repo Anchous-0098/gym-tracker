@@ -1,11 +1,11 @@
 import {
-  ACTIVITIES, EFFORTS, byDay, dateKey, dayStatus, editSet, exerciseStats, isBetter, monthCells, normalizeData,
+  ACTIVITIES, EFFORTS, GENDERS, KINDS, byDay, dateKey, dayStatus, editSet, exerciseStats, isBetter, kindName, monthCells, normalizeData,
   parseKey, parseNumber, planFor, removeExercise, skippedCount, stepValue, togglePlanDay, validMinutes,
   validReps, validWeight,
 } from './logic.js';
 import { MUSCLES, bodyHtml } from './body.js';
-import { RULES, computeGame, rewards } from './game.js';
-import { createHero } from './hero3d.js';
+import { RULES, computeGame, rewards, setShares } from './game.js';
+import { createHero } from './hero.js';
 import { isApp, onBackButton, openStorage, shareFile } from './platform.js';
 import { createStore } from './store.js';
 import {
@@ -45,7 +45,7 @@ const store = createStore(await openStorage(KEY, () => toast(SAVE_ERROR)), KEY, 
 let data = store.data;
 const now = new Date();
 const ui = {
-  tab: 'hero', muscle: null,
+  tab: 'hero', muscle: null, choosing: null, // choosing — выбор персонажа: { gender, kind }
   draft: { id: null, weight: '', reps: '', effort: 'medium' },
   idea: null, // упражнение из подсказки: сохранится вместе с первым подходом
   year: now.getFullYear(), month: now.getMonth(), today: dateKey(),
@@ -144,7 +144,10 @@ function rankColor(rank) {
   return rankColors.get(rank);
 }
 
-const hero = createHero((id) => selectMuscle(id === ui.muscle ? null : id));
+const hero = createHero((id) => { if (!ui.choosing) selectMuscle(id === ui.muscle ? null : id); });
+hero?.canvas.addEventListener('herofailed', () => render());
+const TURN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15a9 9 0 1 1-2.1-9.4L22.5 9.5M22.5 4v5.5H17"/></svg>';
+const KIND_COLORS = { berserk: '#ff7a5c', mage: '#a98bff', archer: '#5fe08a' };
 
 /** 25-й уровень мышцы — полный размер. Первые уровни заметнее следующих. */
 const growth = (level) => Math.min(1, ((level - 1) / 24) ** 0.7);
@@ -152,7 +155,7 @@ const growth = (level) => Math.min(1, ((level - 1) / 24) ** 0.7);
 function showHero(game) {
   const stage = main.querySelector('#stage');
   if (!stage) return;
-  if (!hero) { // телефон без WebGL: плоская фигура
+  if (!hero || hero.failed) { // нет WebGL2 или модели не загрузились: плоская фигура
     stage.innerHTML = bodyHtml(ui.muscle ? [ui.muscle] : [], (id) => (game.muscles[id].idle === null ? '' : `rank-${game.muscles[id].rank}`));
     return;
   }
@@ -160,7 +163,7 @@ function showHero(game) {
   hero.canvas.setAttribute('role', 'img');
   hero.canvas.setAttribute('aria-label', 'Фигура героя. Мышцу можно выбрать и кнопками ниже.');
   hero.show({
-    accent: rankColor(game.hero.rank), selected: ui.muscle,
+    ...(ui.choosing ?? data.hero), accent: ui.choosing ? KIND_COLORS[ui.choosing.kind] : rankColor(game.hero.rank), selected: ui.choosing ? null : ui.muscle,
     muscles: Object.fromEntries(muscleIds.map((id) => {
       const t = game.muscles[id];
       return [id, { color: t.idle === null ? null : rankColor(t.rank), fading: t.safe !== null && t.safe < 0, growth: growth(t.level) }];
@@ -205,13 +208,26 @@ function todayPanel(live) {
     <p class="hint">Ошибся? Нажми на подход: его можно исправить или перенести в другое упражнение.</p></section>`;
 }
 
+/** Выбор персонажа: при первом запуске и из раздела «Прогресс». */
+function chooseScreen() {
+  const { gender, kind } = ui.choosing, about = KINDS.find((k) => k.id === kind).about;
+  const options = (list, act, value) => list.map((x) => `<button type="button" data-act="${act}" data-id="${x.id}" aria-pressed="${x.id === value}">${act === 'choose-kind' ? kindName({ gender, kind: x.id }) : x.label}</button>`).join('');
+  return `<header class="choose-title"><h1>Выбери персонажа</h1>${data.hero ? '<button type="button" class="x" data-act="choose-cancel" aria-label="Закрыть">×</button>' : ''}</header>
+    <div id="stage" class="choose" style="--r: ${KIND_COLORS[kind]}"><button type="button" class="flip" data-act="flip" aria-label="Повернуть героя">${TURN}</button></div>
+    <div style="--r: ${KIND_COLORS[kind]}">
+      <div class="switch" role="group" aria-label="Пол">${options(GENDERS, 'choose-gender', gender)}</div>
+      <div class="switch" role="group" aria-label="Класс">${options(KINDS, 'choose-kind', kind)}</div>
+      <p class="about">${about}</p>
+      <button type="button" class="primary" data-act="choose-done">${data.hero ? 'Сохранить' : 'Начать'}</button></div>`;
+}
+
 function heroScreen(game) {
   const { hero: h, streak } = game, live = activeWorkout(data);
   const recent = recentFirst(data.exercises.filter((e) => setsOf(e.id).length)).slice(0, 5);
   return `<header class="hero"><div class="badge" role="img" aria-label="Ранг ${h.rank}">${h.rank}</div>
       <div><h1>Уровень ${h.level}</h1>${barHtml(h.progress)}<p>До ${h.level + 1}-го: ${xpText(Math.max(1, h.left))} опыта</p></div>
       ${streak ? `<div class="streak"><b>${streak}</b>${plural(streak, 'неделя', 'недели', 'недель').replace(/^\d+ /, '')}<br>подряд</div>` : ''}</header>
-    <div id="stage" class="${ui.muscle ? 'focus' : ''}">${hero ? '<button type="button" class="flip" data-act="flip" aria-label="Повернуть героя"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15a9 9 0 1 1-2.1-9.4L22.5 9.5M22.5 4v5.5H1700"/></svg></button>' : ''}</div>
+    <div id="stage" class="${ui.muscle ? 'focus' : ''}">${hero ? '<button type="button" class="flip" data-act="flip" aria-label="Повернуть героя">' + TURN + '</button>' : ''}</div>
     ${chipsHtml()}
     ${ui.muscle ? musclePanel(ui.muscle, game.muscles[ui.muscle])
     : live && setsOfWorkout(data, live.id).length ? todayPanel(live)
@@ -282,7 +298,8 @@ function progressScreen({ muscles, endurance, achievements }) {
   const recent = data.activities.toSorted((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, 5);
   const opened = achievements.filter((a) => a.done);
   const closest = achievements.filter((a) => !a.done).sort((a, b) => b.value / b.goal - a.value / a.goal);
-  return `<header><h1>Прогресс</h1></header>
+  return `<header class="row"><h1>Прогресс</h1></header>
+    <button type="button" class="row-card" data-act="choose"><span><strong>${kindName(data.hero)}</strong><small>Сменить персонажа, уровни останутся</small></span><i aria-hidden="true">›</i></button>
     <section><h2>Мышцы</h2>
       <div class="tracks">${MUSCLES.map((m) => `<button type="button" class="track rank-${muscles[m.id].rank}" data-act="muscle" data-id="${m.id}">${trackHtml(m.name, muscles[m.id])}</button>`).join('')}</div></section>
     <section><h2>Кардио и спорт</h2>
@@ -296,7 +313,8 @@ function progressScreen({ muscles, endurance, achievements }) {
       <ul>
         <li>Подход «легко» или «средне»: ${RULES.set.easy}, «тяжело» или «до отказа»: ${RULES.set.hard}.</li>
         <li>После ${RULES.fullSets} подходов на одну мышцу за день идёт половина.</li>
-        <li>Рекорд прошлых дней побит: +${RULES.record}. Тренировка в день по плану: +${RULES.plan}.</li>
+        <li>Рекорд прошлых дней побит: +${RULES.record}. Тренировка в день по плану, не короче ${RULES.planMinutes} минут: +${RULES.plan}.</li>
+        <li>На подход с отдыхом нужно хотя бы ${num(RULES.setMinutes)} минуты. Если записывать быстрее, опыта будет меньше.</li>
         <li>За минуту: бег и кардио ${num(RULES.activity.cardio)}, командная игра ${num(RULES.activity.team)}, растяжка или дом ${num(RULES.activity.home)}. За день засчитывается до ${RULES.activityMinutes} минут каждого занятия.</li>
       </ul>
       <h3>Что будет при перерыве</h3>
@@ -388,8 +406,10 @@ const views = {
     const workout = data.workouts.find((w) => w.id === id);
     if (!workout) return null;
     const { xp, levels, achievements } = rewards(computeGame(deleteWorkout(data, id), ui.today), computeGame(data, ui.today));
+    const shares = setShares(data), fast = setsOfWorkout(data, id).filter((s) => shares.get(s.id) < 1).length;
     return `${titleHtml('Тренировка сохранена')}
       <p class="gain">+${xpText(xp)} опыта</p>
+      ${fast ? `<p class="hint">${setsText(fast)} ${fast === 1 ? 'записан' : 'записаны'} слишком быстро, поэтому опыта меньше. На подход с отдыхом нужно хотя бы ${num(RULES.setMinutes)} минуты.</p>` : ''}
       ${totalsHtml(setsOfWorkout(data, id), workout.end - workout.start)}
       ${levels.length ? `<h3>Новый уровень</h3><ul class="list">${levels.map((l) =>
         `<li><b>${l.name}</b><span class="when">${l.from} → ${l.to}${l.rank ? `, ранг ${l.rank}` : ''}</span></li>`).join('')}</ul>` : ''}
@@ -439,8 +459,9 @@ sheet.addEventListener('close', () => { if (!sheet.open) stack = []; });
 function render() {
   const chips = main.querySelector('.chips')?.scrollLeft ?? 0;
   const live = activeWorkout(data), game = computeGame(data, ui.today);
-  document.body.className = `rank-${game.hero.rank}`;
-  main.innerHTML = ui.tab === 'history' ? historyScreen() : ui.tab === 'progress' ? progressScreen(game) : heroScreen(game);
+  if (!data.hero) ui.choosing ??= { gender: 'female', kind: 'berserk' };
+  document.body.className = `rank-${game.hero.rank}${ui.choosing ? ' choosing' : ''}`;
+  main.innerHTML = ui.choosing ? chooseScreen() : ui.tab === 'history' ? historyScreen() : ui.tab === 'progress' ? progressScreen(game) : heroScreen(game);
   if (main.querySelector('.chips')) main.querySelector('.chips').scrollLeft = chips;
   showHero(game);
   document.querySelectorAll('[data-act="tab"]').forEach((b) => b.toggleAttribute('aria-current', b.dataset.id === ui.tab));
@@ -484,6 +505,16 @@ const actions = {
   tab: (id) => { if (id === 'hero' && ui.tab === 'hero') ui.muscle = null; ui.tab = id; render(); scrollTo(0, 0); },
   muscle: (id) => selectMuscle(id === ui.muscle && ui.tab === 'hero' ? null : id),
   flip: () => hero.flip(),
+  choose: () => { ui.choosing = { ...data.hero }; render(); scrollTo(0, 0); },
+  'choose-gender': (gender) => { ui.choosing.gender = gender; render(); },
+  'choose-kind': (kind) => { ui.choosing.kind = kind; render(); hero?.play('attack'); },
+  'choose-cancel': () => { ui.choosing = null; render(); },
+  'choose-done': () => {
+    const picked = ui.choosing;
+    if (!change(() => ({ hero: picked }))) return;
+    ui.choosing = null; ui.tab = 'hero'; ui.muscle = null;
+    render(); scrollTo(0, 0); hero?.play('attack');
+  },
   open: (id) => { ui.draft.id = null; show('exercise', id); },
   idea: (name) => { ui.idea = { id: uid(), name, muscle: ui.muscle, record: null, comfort: null }; actions.open(ui.idea.id); },
   back, close: closeSheet,
@@ -508,7 +539,7 @@ const actions = {
     if (live && !saved) return;
     ui.muscle = null; ui.tab = 'hero';
     render(); scrollTo(0, 0);
-    if (live) show('reward', live.id);
+    if (live) { show('reward', live.id); hero?.play('dance'); }
   },
   workout: (id) => show('workout', id),
   'del-workout': (id) => {
@@ -587,7 +618,8 @@ function addSet(form) {
   if (!change((d) => recordSet(isNew ? { ...d, exercises: [...d.exercises, ex] } : d, set, uid()))) return;
   if (isNew) ui.idea = null;
   refresh();
-  toast(`${record && isBetter(set, record) ? `Новый рекорд: ${setText(set)}` : 'Подход записан'}, ${gainText(before)}`);
+  hero?.play('attack');
+  toast(`${record && isBetter(set, record) ? `Новый рекорд: ${setText(set)}` : 'Подход записан'}, ${gainText(before)}${setShares(data).get(set.id) < 1 ? '. Слишком быстро после прошлого, поэтому опыта меньше' : ''}`);
 }
 
 function saveSet(form) {
@@ -661,7 +693,7 @@ document.querySelector('#import-file').addEventListener('change', async (e) => {
       [skipped.workouts, 'тренировка', 'тренировки', 'тренировок'], [skipped.activities, 'занятие', 'занятия', 'занятий'],
     ].filter(([n]) => n > 0).map((args) => plural(...args)).join(', ');
     if (!confirm(`Заменить текущие записи копией? В ней: ${plural(next.exercises.length, 'упражнение', 'упражнения', 'упражнений')}, ${setsText(next.sets.length)}.${lost ? ` Не загрузятся, потому что повреждены или не подходят: ${lost}.` : ''}`)) return;
-    if (change(() => next)) { render(); toast('Копия загружена'); }
+    if (change((d) => ({ ...next, hero: next.hero ?? d.hero }))) { render(); toast('Копия загружена'); }
   } catch { toast('Не получилось: это не резервная копия приложения'); }
 });
 
@@ -701,6 +733,7 @@ setInterval(tick, 1000);
 navigator.storage?.persist?.();
 onBackButton(() => {
   if (sheet.open) back();
+  else if (ui.choosing) { if (!data.hero) return false; actions['choose-cancel'](); }
   else if (ui.tab !== 'hero') actions.tab('hero');
   else if (ui.muscle) selectMuscle(null);
   else return false;

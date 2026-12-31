@@ -14,6 +14,15 @@ export const ACTIVITIES = [
   { id: 'home', label: 'Растяжка или дом' },
 ];
 
+/** Персонаж: пол и класс. Одежда и движения класса описаны в LOOKS в hero.js. */
+export const GENDERS = [{ id: 'female', label: 'Женщина' }, { id: 'male', label: 'Мужчина' }];
+export const KINDS = [
+  { id: 'berserk', label: 'Берсерк', about: 'Сила и ярость. Не отступает, пока штанга не сдастся.' },
+  { id: 'mage', label: 'Маг', about: 'Ум и воля. Знает, зачем делает каждый подход.' },
+  { id: 'archer', label: 'Лучник', female: 'Лучница', about: 'Точность и дыхание. Бьёт издалека и не устаёт.' },
+];
+export const kindName = ({ gender, kind }) => { const k = KINDS.find((x) => x.id === kind); return (gender === 'female' && k.female) || k.label; };
+
 const pad = (n) => String(n).padStart(2, '0');
 export const dateKey = (d = new Date()) =>
   `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -24,7 +33,7 @@ export const parseKey = (key) => {
 /** 0 = понедельник … 6 = воскресенье */
 export const weekday = (key) => (parseKey(key).getDay() + 6) % 7;
 
-export const emptyData = () => ({ version: 1, exercises: [], sets: [], marks: {}, plan: [], workouts: [], activities: [] });
+export const emptyData = () => ({ version: 1, exercises: [], sets: [], marks: {}, plan: [], workouts: [], activities: [], hero: null });
 
 /** Примерный максимум на один раз (формула Эпли): сравнивает 80×8 и 90×3. */
 export const oneRepMax = (weight, reps) => (reps <= 1 ? weight : weight * (1 + reps / 30));
@@ -200,7 +209,9 @@ export function normalizeData(raw, muscleIds) {
   const activities = (Array.isArray(raw.activities) ? raw.activities : [])
     .filter((a) => a && a.id && isDate(a.date) && validMinutes(a.minutes) && ACTIVITIES.some((t) => t.id === a.type))
     .map((a) => ({ id: String(a.id), date: a.date, type: a.type, minutes: a.minutes }));
-  return { version: 1, exercises, sets, marks, plan, workouts, activities };
+  const { gender, kind } = raw.hero ?? {};
+  const hero = GENDERS.some((g) => g.id === gender) && KINDS.some((k) => k.id === kind) ? { gender, kind } : null;
+  return { version: 1, exercises, sets, marks, plan, workouts, activities, hero };
 }
 
 /** Сколько записей из файла не прошло проверку normalizeData. */

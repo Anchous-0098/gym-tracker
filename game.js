@@ -2,6 +2,7 @@
 // Ничего своего не хранит: всё считается из записанных подходов и занятий.
 import { isBetter, planFor, weekday } from './logic.js';
 import { MUSCLES } from './body.js';
+import { setsOfWorkout } from './workout.js';
 
 /** НАСТРОЙ ПОД СЕБЯ: весь баланс игры здесь. */
 export const RULES = {
@@ -9,6 +10,8 @@ export const RULES = {
   fullSets: 10, // столько подходов на мышцу за день идут полностью, остальные за половину
   record: 50, // побил рекорд прошлых дней, не чаще раза в день на упражнение
   plan: 30, // тренировка в день по плану
+  setMinutes: 1.5, // подход с отдыхом занимает хотя бы столько: записанное быстрее даёт меньше опыта
+  planMinutes: 20, // бонус за план только за тренировку не короче
   activity: { cardio: 2, team: 1, home: 0.5 }, // опыт за минуту
   activityMinutes: 120, // больше минут одного занятия за день не засчитывается
   // Сила держится около 3 недель, затем уходит примерно 14,5% за 7 недель (McMaster и др., 2013).
@@ -71,6 +74,28 @@ function byDate(data) {
   return [...days].sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
 
+/** Минуты от начала тренировки до последнего подхода: простой после него не считается. */
+const minutesOf = (workout, sets) => (sets.length ? (sets.at(-1).ts - workout.start) / 60000 : 0);
+
+/**
+ * Защита от накрутки: какую долю опыта даёт каждый подход, от 0 до 1.
+ * Время тренировки копит «запас»: один подход сразу и ещё по одному за каждые setMinutes.
+ * Поэтому записать три сделанных подхода разом можно, а десять за минуту — нет.
+ * Подходы без тренировки (из старых версий) считаются полностью: времени по ним нет.
+ */
+export function setShares(data) {
+  const shares = new Map();
+  for (const w of data.workouts) {
+    let used = 0;
+    for (const s of setsOfWorkout(data, w.id)) {
+      const share = Math.min(1, Math.max(0, 1 + (s.ts - w.start) / 60000 / RULES.setMinutes - used));
+      shares.set(s.id, share);
+      used += share;
+    }
+  }
+  return shares;
+}
+
 export function computeGame(data, today) {
   const now = dayNumber(today);
   const muscleOf = new Map(data.exercises.map((e) => [e.id, e.muscle]));
@@ -78,7 +103,8 @@ export function computeGame(data, today) {
   const muscles = Object.fromEntries(MUSCLES.map((m) => [m.id, track()]));
   const endurance = track();
   const best = new Map(data.exercises.filter((e) => e.record).map((e) => [e.id, e.record]));
-  const lastTrained = new Map(), weeks = new Set();
+  const lastTrained = new Map(), weeks = new Set(), shares = setShares(data);
+  const long = new Set(data.workouts.filter((w) => minutesOf(w, setsOfWorkout(data, w.id)) >= RULES.planMinutes).map((w) => w.id));
   let bonus = 0, records = 0, volume = 0, maxWeight = 0, legDays = 0, together = 0, breathing = 0;
   let previous = null, longestGap = 0;
 
@@ -92,14 +118,14 @@ export function computeGame(data, today) {
       if (best.has(id) && !recordToday.has(id) && isBetter(s, best.get(id))) {
         xp += RULES.record; records++; recordToday.add(id);
       }
-      gain(muscles[muscle], xp, day, RULES.strength);
+      gain(muscles[muscle], xp * (shares.get(s.id) ?? 1), day, RULES.strength);
       if (isBetter(s, dayBest.get(id))) dayBest.set(id, s);
       volume += s.weight * s.reps;
       maxWeight = Math.max(maxWeight, s.weight);
       lastTrained.set(muscle, day);
     }
     for (const [id, s] of dayBest) if (isBetter(s, best.get(id))) best.set(id, s);
-    if (sets.length && planFor(data.plan, key).includes(weekday(key))) bonus += RULES.plan;
+    if (sets.some((s) => !s.workoutId || long.has(s.workoutId)) && planFor(data.plan, key).includes(weekday(key))) bonus += RULES.plan;
     if (LEGS.some((m) => count[m])) legDays++;
     together = Math.max(together, [...lastTrained.values()].filter((d) => day - d < 30).length);
 
