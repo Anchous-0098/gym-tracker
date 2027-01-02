@@ -4,7 +4,7 @@ import {
   validReps, validWeight,
 } from './logic.js';
 import { MUSCLES, bodyHtml } from './body.js';
-import { RULES, computeGame, rewards, setShares } from './game.js';
+import { BOSSES, RULES, computeGame, rewards, setShares } from './game.js';
 import { createHero } from './hero.js';
 import { isApp, onBackButton, openStorage, shareFile } from './platform.js';
 import { createStore } from './store.js';
@@ -31,6 +31,7 @@ const plural = (n, one, few, many) => {
 };
 const setsText = (n) => plural(n, 'подход', 'подхода', 'подходов');
 const days = (n) => plural(n, 'день', 'дня', 'дней');
+const hours = (n) => plural(Math.ceil(n), 'час', 'часа', 'часов');
 const niceDate = (key) =>
   parseKey(key).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' });
 const shortDate = (key) => parseKey(key).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
@@ -166,13 +167,17 @@ function showHero(game) {
     ...(ui.choosing ?? data.hero), accent: ui.choosing ? KIND_COLORS[ui.choosing.kind] : rankColor(game.hero.rank), selected: ui.choosing ? null : ui.muscle,
     muscles: Object.fromEntries(muscleIds.map((id) => {
       const t = game.muscles[id];
-      return [id, { color: t.idle === null ? null : rankColor(t.rank), fading: t.safe !== null && t.safe < 0, growth: growth(t.level) }];
+      return [id, { color: t.idle === null ? null : rankColor(t.rank), fading: t.safe !== null && t.safe < 0, growth: growth(t.level), charge: t.charge }];
     })),
   });
 }
 
-const chipsHtml = () => `<div class="chips" role="group" aria-label="Мышцы">
-  ${MUSCLES.map((m) => `<button type="button" data-act="muscle" data-id="${m.id}" aria-pressed="${m.id === ui.muscle}">${m.name}</button>`).join('')}
+/** Полоска заряда есть только у мышцы, которая ещё отдыхает. */
+const chipHtml = (m, { charge }) => `<button type="button" data-act="muscle" data-id="${m.id}" aria-pressed="${m.id === ui.muscle}"
+  ${charge < 1 ? `class="tired" style="--charge: ${percent(charge)}" aria-label="${m.name}, заряд ${percent(charge)}"` : ''}>${m.name}</button>`;
+
+const chipsHtml = (muscles) => `<div class="chips" role="group" aria-label="Мышцы">
+  ${MUSCLES.map((m) => chipHtml(m, muscles[m.id])).join('')}
   <button type="button" data-act="new-activity">Кардио и спорт</button></div>`;
 
 /** «4 подхода, до 80 кг × 10» */
@@ -193,6 +198,8 @@ function musclePanel(id, t) {
   return `<section class="rank-${t.rank}"><div class="row"><h2>${muscleName(id)}</h2>
       <span class="level">${t.rank}\u00a0${t.level}</span><button type="button" class="x" data-act="muscle" data-id="" aria-label="Показать всего героя">×</button></div>
     ${barHtml(t.progress)}<p class="hint">${fadeText(t) || `До ${t.level + 1}-го уровня: ${xpText(Math.max(1, t.left))} опыта`}</p>
+    ${t.charge < 1 ? `<div class="charge"><p class="row"><strong>Заряд ${percent(t.charge)}</strong><small>полный через ${hours(t.left)}</small></p>${barHtml(t.charge)}
+      ${t.worth < 0.995 ? `<p class="hint">Мышца ещё не отдохнула: сегодня опыта на ${percent(1 - t.worth)} меньше.</p>` : ''}</div>` : ''}
     ${list.map(exerciseRow).join('')}
     ${ideas.length ? `<h3>${list.length ? 'Добавить ещё' : 'Выбери упражнение'}</h3><div class="ideas">${ideas.map((n) =>
       `<button type="button" data-act="idea" data-id="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
@@ -208,15 +215,27 @@ function todayPanel(live) {
     <p class="hint">Ошибся? Нажми на подход: его можно исправить или перенести в другое упражнение.</p></section>`;
 }
 
+const bossLeft = (b) => Math.max(0, Math.ceil(b.health - b.damage));
+
+/** Полоса босса над героем: нажатие рассказывает о нём подробнее. */
+const bossBar = (b) => `<button type="button" class="boss${b.won ? ' won' : ''}" data-act="boss">
+  <span class="face" aria-hidden="true">${b.face}</span>
+  <span><span class="row"><strong>${b.name}</strong><small>${b.won ? 'повержен' : days(b.days)}</small></span>
+    ${barHtml(b.won ? 0 : bossLeft(b) / b.health)}</span></button>`;
+
+const dyeHtml = (b) => `<i class="dye" style="background: ${b.color}" aria-hidden="true"></i>`;
+
 /** Выбор персонажа: при первом запуске и из раздела «Прогресс». */
 function chooseScreen() {
-  const { gender, kind } = ui.choosing, about = KINDS.find((k) => k.id === kind).about;
+  const { gender, kind, color } = ui.choosing, { trophies } = computeGame(data, ui.today), about = KINDS.find((k) => k.id === kind).about;
   const options = (list, act, value) => list.map((x) => `<button type="button" data-act="${act}" data-id="${x.id}" aria-pressed="${x.id === value}">${act === 'choose-kind' ? kindName({ gender, kind: x.id }) : x.label}</button>`).join('');
   return `<header class="choose-title"><h1>Выбери персонажа</h1>${data.hero ? '<button type="button" class="x" data-act="choose-cancel" aria-label="Закрыть">×</button>' : ''}</header>
     <div id="stage" class="choose" style="--r: ${KIND_COLORS[kind]}"><button type="button" class="flip" data-act="flip" aria-label="Повернуть героя">${TURN}</button></div>
     <div style="--r: ${KIND_COLORS[kind]}">
       <div class="switch" role="group" aria-label="Пол">${options(GENDERS, 'choose-gender', gender)}</div>
       <div class="switch" role="group" aria-label="Класс">${options(KINDS, 'choose-kind', kind)}</div>
+      ${trophies.length ? `<div class="dyes" role="group" aria-label="Цвет одежды"><button type="button" data-act="choose-color" data-id="" aria-pressed="${!color}">Свой</button>
+        ${BOSSES.slice(0, trophies.length).map((b) => `<button type="button" data-act="choose-color" data-id="${b.color}" aria-pressed="${b.color === color}" aria-label="${b.dye}">${dyeHtml(b)}</button>`).join('')}</div>` : ''}
       <p class="about">${about}</p>
       <button type="button" class="primary" data-act="choose-done">${data.hero ? 'Сохранить' : 'Начать'}</button></div>`;
 }
@@ -227,8 +246,10 @@ function heroScreen(game) {
   return `<header class="hero"><div class="badge" role="img" aria-label="Ранг ${h.rank}">${h.rank}</div>
       <div><h1>Уровень ${h.level}</h1>${barHtml(h.progress)}<p>До ${h.level + 1}-го: ${xpText(Math.max(1, h.left))} опыта</p></div>
       ${streak ? `<div class="streak"><b>${streak}</b>${plural(streak, 'неделя', 'недели', 'недель').replace(/^\d+ /, '')}<br>подряд</div>` : ''}</header>
+    ${bossBar(game.boss)}
     <div id="stage" class="${ui.muscle ? 'focus' : ''}">${hero ? '<button type="button" class="flip" data-act="flip" aria-label="Повернуть героя">' + TURN + '</button>' : ''}</div>
-    ${chipsHtml()}
+    ${chipsHtml(game.muscles)}
+    ${!ui.muscle && game.comeback ? `<p class="note">Был пропуск, это не страшно. Тренировка от ${RULES.planMinutes} минут сегодня даст <b>+${RULES.comeback} опыта</b> за возвращение.</p>` : ''}
     ${ui.muscle ? musclePanel(ui.muscle, game.muscles[ui.muscle])
     : live && setsOfWorkout(data, live.id).length ? todayPanel(live)
     : recent.length ? `<section><h2>Продолжить</h2>${recent.map(exerciseRow).join('')}</section>`
@@ -294,12 +315,17 @@ function achievementHtml(a) {
   return `<li class="${a.done ? 'done' : ''}"><strong>${a.name}</strong><small>${a.text}</small>${a.done ? '' : barHtml(a.value / a.goal)}${count}</li>`;
 }
 
-function progressScreen({ muscles, endurance, achievements }) {
+/** Побеждённые боссы по порядку, следующие пока скрыты. */
+const trophiesHtml = (won) => `<ul class="trophies">${BOSSES.map((b, i) => (i < won
+  ? `<li><span class="face" aria-hidden="true">${b.face}</span><small>${b.name}</small></li>`
+  : '<li class="locked"><span class="face" aria-hidden="true">?</span><small>Ещё впереди</small></li>')).join('')}</ul>`;
+
+function progressScreen({ muscles, endurance, achievements, trophies }) {
   const recent = data.activities.toSorted((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).slice(0, 5);
   const opened = achievements.filter((a) => a.done);
   const closest = achievements.filter((a) => !a.done).sort((a, b) => b.value / b.goal - a.value / a.goal);
   return `<header class="row"><h1>Прогресс</h1></header>
-    <button type="button" class="row-card" data-act="choose"><span><strong>${kindName(data.hero)}</strong><small>Сменить персонажа, уровни останутся</small></span><i aria-hidden="true">›</i></button>
+    <button type="button" class="row-card" data-act="choose"><span><strong>${kindName(data.hero)}</strong><small>Сменить персонажа${trophies.length ? ' или цвет одежды' : ''}, уровни останутся</small></span><i aria-hidden="true">›</i></button>
     <section><h2>Мышцы</h2>
       <div class="tracks">${MUSCLES.map((m) => `<button type="button" class="track rank-${muscles[m.id].rank}" data-act="muscle" data-id="${m.id}">${trackHtml(m.name, muscles[m.id])}</button>`).join('')}</div></section>
     <section><h2>Кардио и спорт</h2>
@@ -307,6 +333,7 @@ function progressScreen({ muscles, endurance, achievements }) {
       <button type="button" class="primary" data-act="new-activity">Записать занятие</button>
       ${recent.length ? `<ul class="list">${recent.map((a) => `<li><b>${activityName(a.type)}, ${a.minutes} мин</b><span class="when">${shortDate(a.date)}</span>
         <button type="button" class="x" data-act="del-activity" data-id="${esc(a.id)}" aria-label="Удалить: ${activityName(a.type)}, ${niceDate(a.date)}">×</button></li>`).join('')}</ul>` : ''}</section>
+    <section><h2>Побеждённые боссы: ${trophies.length}</h2>${trophiesHtml(trophies.length)}</section>
     <section><h2>Достижения: ${opened.length} из ${achievements.length}</h2>
       <ul class="awards">${[...opened, ...closest].map(achievementHtml).join('')}</ul></section>
     <details><summary>Как считается опыт</summary>
@@ -314,8 +341,20 @@ function progressScreen({ muscles, endurance, achievements }) {
         <li>Подход «легко» или «средне»: ${RULES.set.easy}, «тяжело» или «до отказа»: ${RULES.set.hard}.</li>
         <li>После ${RULES.fullSets} подходов на одну мышцу за день идёт половина.</li>
         <li>Рекорд прошлых дней побит: +${RULES.record}. Тренировка в день по плану, не короче ${RULES.planMinutes} минут: +${RULES.plan}.</li>
+        <li>Первая тренировка после пропуска, тоже от ${RULES.planMinutes} минут: +${RULES.comeback}.</li>
         <li>На подход с отдыхом нужно хотя бы ${num(RULES.setMinutes)} минуты. Если записывать быстрее, опыта будет меньше.</li>
         <li>За минуту: бег и кардио ${num(RULES.activity.cardio)}, командная игра ${num(RULES.activity.team)}, растяжка или дом ${num(RULES.activity.home)}. За день засчитывается до ${RULES.activityMinutes} минут каждого занятия.</li>
+      </ul>
+      <h3>Заряд мышцы</h3>
+      <ul>
+        <li>Подход забирает заряд, время возвращает. Обычная тренировка мышцы восстановится примерно за сутки, подходы до отказа — за двое, очень большой объём — за трое.</li>
+        <li>Мышца с неполным зарядом даёт меньше опыта, но не меньше половины. Уровень от этого не падает.</li>
+      </ul>
+      <h3>Босс недели</h3>
+      <ul>
+        <li>Весь опыт с понедельника по воскресенье — это урон боссу.</li>
+        <li>Его здоровье — ${RULES.boss.share * 100}% твоей обычной недели. После перерыва он слабее.</li>
+        <li>Победа: +${RULES.boss.reward} опыта и новый цвет одежды. Не успеешь — он вернётся через неделю, ничего не пропадёт.</li>
       </ul>
       <h3>Что будет при перерыве</h3>
       <ul>
@@ -323,7 +362,7 @@ function progressScreen({ muscles, endurance, achievements }) {
         <li>Выносливость держится ${RULES.endurance.after} дней, потом уходит по ${num(RULES.endurance.perDay * 100)}% в день.</li>
         <li>Больше половины не пропадёт, а потерянное возвращается вдвое быстрее: это мышечная память.</li>
       </ul>
-      <p class="hint">Сроки взяты из исследований о перерывах в тренировках. У каждого человека они немного свои.</p></details>`;
+      <p class="hint">Сроки отдыха и перерывов взяты из исследований, точные числа округлены для игры. У каждого человека они немного свои. Если болит сустав или боль резкая, это не усталость: отдохни и покажись врачу.</p></details>`;
 }
 
 // ---------- Шторки ----------
@@ -334,6 +373,17 @@ const titleHtml = (text) => `<div class="row title">${stack.length > 1 ? '<butto
   <h2>${text}</h2><button type="button" class="x" data-act="close" aria-label="Закрыть">×</button></div>`;
 
 const views = {
+  boss() {
+    const { boss: b, trophies } = computeGame(data, ui.today), left = bossLeft(b);
+    return `${titleHtml(b.name)}
+      <div class="foe${b.won ? ' won' : ''}"><span class="face" aria-hidden="true">${b.face}</span><p>${b.story}</p>${barHtml(b.won ? 0 : left / b.health)}
+        <p><b>${b.won ? 'Повержен!' : `Осталось ${xpText(left)} из ${xpText(b.health)}`}</b></p></div>
+      <p class="hint">${b.won ? 'Следующий босс придёт в понедельник.'
+      : `Каждое очко опыта на этой неделе — удар. Хватит примерно ${plural(Math.ceil(left / RULES.set.hard), 'тяжёлого подхода', 'тяжёлых подходов', 'тяжёлых подходов')}. ${b.days > 1 ? `Времени ${days(b.days)}, считая сегодня` : 'Сегодня последний день'}. Не успеешь — он вернётся, опыт и уровни останутся.`}</p>
+      <h3>Награда</h3><ul class="list"><li><b>Опыт</b><span class="when">+${RULES.boss.reward}</span></li>
+        ${trophies.length - b.won < BOSSES.length ? `<li><b>${b.dye} цвет одежды</b><span class="when">${dyeHtml(b)}</span></li>` : ''}</ul>
+      <button type="button" class="primary" data-act="${b.won ? 'choose' : 'close'}">${b.won ? 'Примерить цвет' : 'В бой'}</button>`;
+  },
   exercise(id) {
     const ex = findExercise(id);
     if (!ex) return null;
@@ -405,11 +455,15 @@ const views = {
   reward(id) {
     const workout = data.workouts.find((w) => w.id === id);
     if (!workout) return null;
-    const { xp, levels, achievements } = rewards(computeGame(deleteWorkout(data, id), ui.today), computeGame(data, ui.today));
+    const game = computeGame(data, ui.today), { xp, levels, achievements, trophy, comeback } = rewards(computeGame(deleteWorkout(data, id), ui.today), game);
     const shares = setShares(data), fast = setsOfWorkout(data, id).filter((s) => shares.get(s.id) < 1).length;
     return `${titleHtml('Тренировка сохранена')}
       <p class="gain">+${xpText(xp)} опыта</p>
       ${fast ? `<p class="hint">${setsText(fast)} ${fast === 1 ? 'записан' : 'записаны'} слишком быстро, поэтому опыта меньше. На подход с отдыхом нужно хотя бы ${num(RULES.setMinutes)} минуты.</p>` : ''}
+      ${trophy ? `<div class="foe won"><span class="face" aria-hidden="true">${trophy.face}</span><p><b>${trophy.name}: победа!</b></p>
+        <p>+${RULES.boss.reward} опыта, ${trophy.dye.toLowerCase()} цвет одежды ${dyeHtml(trophy)}</p></div>`
+      : game.boss.won ? '' : `<p class="hint">${game.boss.name}: осталось ${xpText(bossLeft(game.boss))} из ${xpText(game.boss.health)}.</p>`}
+      ${comeback ? `<p class="hint">В том числе +${RULES.comeback} за возвращение после пропуска.</p>` : ''}
       ${totalsHtml(setsOfWorkout(data, id), workout.end - workout.start)}
       ${levels.length ? `<h3>Новый уровень</h3><ul class="list">${levels.map((l) =>
         `<li><b>${l.name}</b><span class="when">${l.from} → ${l.to}${l.rank ? `, ранг ${l.rank}` : ''}</span></li>`).join('')}</ul>` : ''}
@@ -505,9 +559,11 @@ const actions = {
   tab: (id) => { if (id === 'hero' && ui.tab === 'hero') ui.muscle = null; ui.tab = id; render(); scrollTo(0, 0); },
   muscle: (id) => selectMuscle(id === ui.muscle && ui.tab === 'hero' ? null : id),
   flip: () => hero.flip(),
-  choose: () => { ui.choosing = { ...data.hero }; render(); scrollTo(0, 0); },
+  boss: () => show('boss'),
+  choose: () => { closeSheet(); ui.choosing = { ...data.hero }; render(); scrollTo(0, 0); hero?.front(); },
   'choose-gender': (gender) => { ui.choosing.gender = gender; render(); },
   'choose-kind': (kind) => { ui.choosing.kind = kind; render(); hero?.play('attack'); },
+  'choose-color': (color) => { ui.choosing.color = color || undefined; render(); },
   'choose-cancel': () => { ui.choosing = null; render(); },
   'choose-done': () => {
     const picked = ui.choosing;
@@ -641,9 +697,9 @@ function saveSet(form) {
 
 /** «+10 опыта. Грудь: уровень 5» */
 function gainText(before) {
-  const { xp, levels, achievements } = rewards(before, computeGame(data, ui.today));
-  return [`+${xpText(xp)} опыта`, ...levels.map((l) => `${l.name}: уровень ${l.to}`),
-    ...achievements.map((a) => `Достижение «${a.name}»`)].join('. ');
+  const { xp, levels, achievements, trophy, comeback } = rewards(before, computeGame(data, ui.today));
+  return [`+${xpText(xp)} опыта`, trophy && `${trophy.name}: победа!`, comeback && 'Возвращение засчитано', ...levels.map((l) => `${l.name}: уровень ${l.to}`),
+    ...achievements.map((a) => `Достижение «${a.name}»`)].filter(Boolean).join('. ');
 }
 
 function saveActivity(form) {

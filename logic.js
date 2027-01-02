@@ -209,8 +209,9 @@ export function normalizeData(raw, muscleIds) {
   const activities = (Array.isArray(raw.activities) ? raw.activities : [])
     .filter((a) => a && a.id && isDate(a.date) && validMinutes(a.minutes) && ACTIVITIES.some((t) => t.id === a.type))
     .map((a) => ({ id: String(a.id), date: a.date, type: a.type, minutes: a.minutes }));
-  const { gender, kind } = raw.hero ?? {};
-  const hero = GENDERS.some((g) => g.id === gender) && KINDS.some((k) => k.id === kind) ? { gender, kind } : null;
+  const { gender, kind, color } = raw.hero ?? {};
+  const hero = GENDERS.some((g) => g.id === gender) && KINDS.some((k) => k.id === kind)
+    ? { gender, kind, ...(/^#[0-9a-f]{6}$/.test(color) && { color }) } : null;
   return { version: 1, exercises, sets, marks, plan, workouts, activities, hero };
 }
 

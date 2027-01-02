@@ -86,7 +86,7 @@ void main() {
     if (kind == 0) {
       vec3 o = texture(orm, UV).rgb; ao = o.r; rough = clamp(o.g, .2, 1.); metal = o.b;
       float green = smoothstep(1.05, 1.35, base.g / max(max(base.r, base.b), .002)); // перекрашиваем только зелёную ткань
-      base = mix(base, tint * dot(base, vec3(.5, 1.6, .5)) * 5.2, green * dye);
+      base = mix(base, tint * dot(base, vec3(.5, 1.6, .5)) * (dye > 1. ? 32. : 5.2), dye > 1. ? 1. : green * dye); // dye 2: тёмные штаны без зелёного красим целиком
     }
     if (kind == 2) base *= tint;
   }
@@ -229,7 +229,7 @@ export function createHero(onPick, folder = 'heroes/') {
     if (!w || !h || !uploaded || uploaded !== model || gl.isContextLost()) return;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     animate(time);
-    const outfit = LOOKS[look.kind], dressed = outfit[model.kind], { eye, view } = camera(), accent = rgb(look.accent), xray = now.xray, sun = sunFor(now.angle);
+    const outfit = LOOKS[look.kind], dye = look.color ?? outfit.tint, dressed = outfit[model.kind], { eye, view } = camera(), accent = rgb(look.accent), xray = now.xray, sun = sunFor(now.angle);
     const names = [...new Set([...(xray < 0.999 ? dressed : []), ...(xray > 0.001 ? TRAINING : [])])], sides = (n) => (dressed.includes(n) ? (TRAINING.includes(n) ? 0 : 1) : -1);
     const levels = new Float32Array(15); let size = 0; MAP_MUSCLES.forEach((id, i) => { levels[i + 1] = look.muscles[id].growth * RISE[id] * (model.kind === 'female' ? 0.75 : 1); size += look.muscles[id].growth / 14; });
     const shape = (p) => { gl.useProgram(p.p); gl.uniform4fv(p.at('bones'), bones); gl.uniform1fv(p.at('grow'), levels); gl.uniform1f(p.at('size'), size); gl.uniformMatrix4fv(p.at('sun'), false, sun); };
@@ -242,7 +242,7 @@ export function createHero(onPick, folder = 'heroes/') {
 
     const main = programs.main, set = (n, v) => gl.uniform1f(main.at(n), v), bind = (unit, name, t) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(main.at(name), unit); };
     shape(main); gl.uniformMatrix4fv(main.at('view'), false, view); gl.uniform3fv(main.at('eye'), eye); gl.uniform2f(main.at('yaw'), Math.cos(now.angle), Math.sin(now.angle)); gl.uniform3fv(main.at('accent'), accent);
-    gl.uniform3fv(main.at('zone'), [[0, 0, 0], ...MAP_MUSCLES.map((id) => { const m = look.muscles[id], c = rgb(m.color ?? '#8d97a8'); return m.fading ? c.map((x, i) => x * 0.35 + [0.35, 0.1, 0.1][i]) : c; })].flat());
+    gl.uniform3fv(main.at('zone'), [[0, 0, 0], ...MAP_MUSCLES.map((id) => { const m = look.muscles[id], c = rgb(m.color ?? '#8d97a8').map((x) => x * (0.3 + 0.7 * (m.charge ?? 1))); return m.fading ? c.map((x, i) => x * 0.35 + [0.35, 0.1, 0.1][i]) : c; })].flat());
     gl.uniform1i(main.at('picked'), look.selected ? MAP_MUSCLES.indexOf(look.selected) + 1 : 0); set('fade', xray); set('xray', xray); set('time', time);
     gl.uniform4fv(main.at('wear'), model.kind === 'female' ? [0.8, 1.075, 1.2, 1.375] : [0.72, 1.1, 9, 9]);
     bind(4, 'shadow', shadow.t); bind(5, 'mapId', textures.get(`${model.kind}-id`)); bind(3, 'mapShow', textures.get(`${model.kind}-show`));
@@ -250,8 +250,8 @@ export function createHero(onPick, folder = 'heroes/') {
       const cloth = p.texture === 'ranger' || p.texture === 'peasant', skin = p.texture.startsWith('skin'), hair = p.texture.startsWith('hair'), palette = p.texture === 'palette';
       gl.uniform1i(main.at('kind'), cloth ? 0 : skin ? 1 : hair ? 2 : palette ? 4 : 3); gl.uniform1i(main.at('side'), p.side); set('puff', p.name === 'ranger-hood' ? 0.013 : 0); // под капюшоном помещаются волосы
       if (!palette) bind(0, 'albedo', textures.get(`${p.texture}-color`)); if (cloth || skin) bind(1, 'bumps', textures.get(`${p.texture}-normal`)); if (cloth) bind(2, 'orm', textures.get(`${p.texture}-orm`));
-      const tint = hair ? (p.name === 'fur' ? [2.6, 2.3, 2.1] : [2.1, 1.7, 1.45]) : rgb(outfit.tint ?? '#000000').map((x) => x * x); gl.uniform3fv(main.at('tint'), tint);
-      set('dye', outfit.tint ? 1 : 0); set('bump', skin ? 1.25 : cloth && p.name !== 'robe' ? 1 : 0); set('gloss', skin ? 0.5 : hair ? 0.55 : 0.12);
+      const tint = hair ? (p.name === 'fur' ? [2.6, 2.3, 2.1] : [2.1, 1.7, 1.45]) : rgb(dye ?? '#000000').map((x) => (look.color ? x * 0.65 : x) ** 2); gl.uniform3fv(main.at('tint'), tint);
+      set('dye', look.color && p.name === 'peasant-legs' ? 2 : dye ? 1 : 0); set('bump', skin ? 1.25 : cloth && p.name !== 'robe' ? 1 : 0); set('gloss', skin ? 0.5 : hair ? 0.55 : 0.12);
       gl.drawElements(gl.TRIANGLES, p.count, gl.UNSIGNED_SHORT, p.first * 2);
     }
     const floor = programs.floor; gl.useProgram(floor.p); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
@@ -315,7 +315,7 @@ export function createHero(onPick, folder = 'heroes/') {
   new ResizeObserver(wake).observe(canvas);
   setup();
 
-  /** look: { gender, kind, accent, selected, muscles: { id: { color, fading, growth } } } */
+  /** look: { gender, kind, color, accent, selected, muscles: { id: { color, fading, growth, charge } } }. Усталая мышца тускнее. */
   async function show(next) {
     const before = look; look = next;
     try {
@@ -332,6 +332,7 @@ export function createHero(onPick, folder = 'heroes/') {
     get failed() { return failed; },
     /** Показывает другую сторону: спереди или сзади. */
     flip() { turnTo(Math.cos(now.angle) > 0 ? Math.PI + 0.35 : 0.35); wake(); },
+    front() { turnTo(0.35); wake(); },
     /** Одно движение: 'attack' берётся по классу, остальные — по имени. */
     play(name) { if (!model) return; once = { name: name === 'attack' ? LOOKS[look.kind].attack : name, start: performance.now() / 1000 }; wake(); },
     /** Кадр для проверок: угол, одежда (0) или мышцы (1), время движения. */

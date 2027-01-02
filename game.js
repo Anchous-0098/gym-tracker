@@ -1,4 +1,4 @@
-// Игра: опыт, уровни, откат после перерыва и достижения.
+// Игра: опыт, уровни, откат после перерыва, заряд мышц, босс недели и достижения.
 // Ничего своего не хранит: всё считается из записанных подходов и занятий.
 import { isBetter, planFor, weekday } from './logic.js';
 import { MUSCLES } from './body.js';
@@ -11,7 +11,8 @@ export const RULES = {
   record: 50, // побил рекорд прошлых дней, не чаще раза в день на упражнение
   plan: 30, // тренировка в день по плану
   setMinutes: 1.5, // подход с отдыхом занимает хотя бы столько: записанное быстрее даёт меньше опыта
-  planMinutes: 20, // бонус за план только за тренировку не короче
+  planMinutes: 20, // бонусы за план и возвращение только за тренировку не короче
+  comeback: 30, // первая тренировка после пропуска: награда за возвращение сработала лучше всех (PubMed 34880497)
   activity: { cardio: 2, team: 1, home: 0.5 }, // опыт за минуту
   activityMinutes: 120, // больше минут одного занятия за день не засчитывается
   // Сила держится около 3 недель, затем уходит примерно 14,5% за 7 недель (McMaster и др., 2013).
@@ -20,13 +21,36 @@ export const RULES = {
   endurance: { after: 14, perDay: 0.02 },
   keep: 0.5, // ниже этой доли лучшего результата откат не опускает
   memory: 2, // потерянное возвращается вдвое быстрее: 10 недель перерыва, 5 недель возврата (Halonen и др., 2024)
+  // Заряд мышцы: каждый подход добавляет часы восстановления, 8 средних — сутки, 6 до отказа — двое суток.
+  // Отказ затягивает восстановление на 24–48 часов (PubMed 28965198), большой объём — до 72 (28447186).
+  // Часы за один подход — игровое округление. Опыт уменьшается только с даты since: прежний не тронут.
+  charge: { hours: { easy: 2, medium: 3, hard: 4, failure: 8 }, full: 72, weakest: 0.5, since: '2027-01-04' },
+  // Здоровье босса — доля share от обычного опыта за неделю: среднее по последним неделям с тренировками.
+  boss: { since: '2026-12-28', weeks: 4, share: 0.85, least: 150, reward: 100 },
   levelStep: { track: 25, hero: 100 }, // чем больше, тем труднее уровни
 };
+
+/** Боссы идут по порядку: следующий приходит после победы. color — ткань, которую открывает победа. */
+export const BOSSES = [
+  ['🐗', 'Кабан Лежебока', 'Улёгся поперёк дороги в зал и не пускает.', 'Вишнёвый', '#8c1f4b'],
+  ['🐺', 'Волк Завтра', 'Каждую ночь воет одно и то же: начнёшь завтра.', 'Стальной', '#5d6f86'],
+  ['🦂', 'Скорпион Крепатура', 'Жалит туда, где вчера было тяжело.', 'Янтарный', '#b5651d'],
+  ['🧟', 'Зомби Недосып', 'Лёг в три, встал в шесть и так и не проснулся.', 'Болотный', '#4f7a3a'],
+  ['🐻', 'Медведь Диван', 'Обнимает так, что вставать уже не хочется.', 'Бурый', '#6b3f26'],
+  ['🕷️', 'Паучиха Отговорка', 'Плетёт причины быстрее, чем ты шнуруешь кроссовки.', 'Чёрный', '#2b2b33'],
+  ['🧌', 'Тролль Советчик', 'В зале не был три года, но знает, как надо.', 'Морской', '#1f7a6d'],
+  ['🐍', 'Змей Читинг', 'Шепчет: допиши ещё два подхода, никто не видел.', 'Лаймовый', '#7f9a1e'],
+  ['🦍', 'Король Зеркала', 'Занял стойку и фотографируется.', 'Золотой', '#b08a2e'],
+  ['🥶', 'Великан Плато', 'Веса не растут? Это он их приморозил.', 'Ледяной', '#3f8fc4'],
+  ['👻', 'Призрак Абонемента', 'Купил на год, пришёл один раз.', 'Белый', '#b9bccb'],
+  ['🐉', 'Дракон Перетрен', 'Сжигает тех, кто не умеет отдыхать.', 'Алый', '#c0261f'],
+].map(([face, name, story, dye, color]) => ({ face, name, story, dye, color }));
 
 const RANKS = [['S', 30], ['A', 20], ['B', 15], ['C', 10], ['D', 5], ['E', 1]];
 const LEGS = ['quads', 'hamstrings', 'glutes', 'calves'];
 
 const dayNumber = (key) => { const [y, m, d] = key.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+const keyOf = (day) => new Date(day * 864e5).toISOString().slice(0, 10);
 const weekNumber = (day) => Math.floor((day + 3) / 7); // недели с понедельника
 
 /** До уровня L нужно step × L × (L − 1) опыта: каждый следующий дороже. */
@@ -96,8 +120,46 @@ export function setShares(data) {
   return shares;
 }
 
-export function computeGame(data, today) {
-  const now = dayNumber(today);
+/**
+ * Заряд мышц. starts — заряд от 0 до 1, с которым мышца вошла в день каждого подхода;
+ * at(мышца) — часы до полного заряда сейчас и заряд, с которым считается опыт сегодня.
+ */
+export function chargeOf(data, today, time) {
+  const { hours, full } = RULES.charge, state = new Map(), starts = new Map();
+  const muscleOf = new Map(data.exercises.map((e) => [e.id, e.muscle]));
+  const left = (t, ts) => (t ? Math.max(0, t.left - Math.max(0, ts - t.ts) / 36e5) : 0);
+  for (const s of data.sets.toSorted((a, b) => a.ts - b.ts)) {
+    const id = muscleOf.get(s.exerciseId), t = state.get(id), tired = left(t, s.ts);
+    const start = t?.day === s.date ? t.start : 1 - tired / full;
+    state.set(id, { left: Math.min(full, tired + hours[s.effort]), ts: s.ts, day: s.date, start });
+    starts.set(s.id, start);
+  }
+  return {
+    starts,
+    at(id) {
+      const t = state.get(id), tired = left(t, time), charge = 1 - tired / full;
+      return { left: tired, charge, worth: worthOf(t?.day === today ? t.start : charge, today) };
+    },
+  };
+}
+
+/** Какую долю опыта даёт мышца с таким зарядом. */
+const worthOf = (charge, date) =>
+  (date < RULES.charge.since ? 1 : RULES.charge.weakest + (1 - RULES.charge.weakest) * charge);
+
+/** Был ли пропуск между последней тренировкой и этим днём: ✕ в календаре или больше недели без зала. */
+function missedBetween(data, trained, last, day) {
+  if (last === null) return false;
+  if (day - last > 7) return true;
+  for (let d = last + 1; d < day; d++) {
+    const key = keyOf(d), mark = data.marks[key];
+    if (!trained.has(key) && (mark ? mark === 'missed' : planFor(data.plan, key).includes(weekday(key)))) return true;
+  }
+  return false;
+}
+
+export function computeGame(data, today, time = Date.now()) {
+  const now = dayNumber(today), charge = chargeOf(data, today, time), trained = new Set(data.sets.map((s) => s.date));
   const muscleOf = new Map(data.exercises.map((e) => [e.id, e.muscle]));
   const track = () => ({ xp: 0, peak: 0, last: null });
   const muscles = Object.fromEntries(MUSCLES.map((m) => [m.id, track()]));
@@ -106,11 +168,19 @@ export function computeGame(data, today) {
   const lastTrained = new Map(), weeks = new Set(), shares = setShares(data);
   const long = new Set(data.workouts.filter((w) => minutesOf(w, setsOfWorkout(data, w.id)) >= RULES.planMinutes).map((w) => w.id));
   let bonus = 0, records = 0, volume = 0, maxWeight = 0, legDays = 0, together = 0, breathing = 0;
-  let previous = null, longestGap = 0;
+  let previous = null, longestGap = 0, lastGym = null, comebacks = 0;
+  const hits = new Map(), trophies = []; // урон по неделям и победы над боссами
+  const health = (week) => {
+    const usual = Array.from({ length: RULES.boss.weeks }, (_, i) => hits.get(week - 1 - i)).filter(Boolean);
+    const mean = usual.reduce((a, b) => a + b, 0) / (usual.length || 1);
+    return Math.max(RULES.boss.least, Math.round((mean * RULES.boss.share) / 10) * 10);
+  };
 
   for (const [key, { sets, activities, marked }] of byDate(data)) {
     const day = dayNumber(key);
     const count = {}, dayBest = new Map(), recordToday = new Set();
+    let hit = 0; // весь опыт за день, он же урон боссу
+    const extra = (amount) => { bonus += amount; hit += amount; };
     for (const s of sets.sort((a, b) => a.ts - b.ts)) {
       const muscle = muscleOf.get(s.exerciseId), id = s.exerciseId;
       count[muscle] = (count[muscle] ?? 0) + 1;
@@ -118,14 +188,19 @@ export function computeGame(data, today) {
       if (best.has(id) && !recordToday.has(id) && isBetter(s, best.get(id))) {
         xp += RULES.record; records++; recordToday.add(id);
       }
-      gain(muscles[muscle], xp * (shares.get(s.id) ?? 1), day, RULES.strength);
+      xp *= (shares.get(s.id) ?? 1) * worthOf(charge.starts.get(s.id), key);
+      gain(muscles[muscle], xp, day, RULES.strength);
+      hit += xp;
       if (isBetter(s, dayBest.get(id))) dayBest.set(id, s);
       volume += s.weight * s.reps;
       maxWeight = Math.max(maxWeight, s.weight);
       lastTrained.set(muscle, day);
     }
     for (const [id, s] of dayBest) if (isBetter(s, best.get(id))) best.set(id, s);
-    if (sets.some((s) => !s.workoutId || long.has(s.workoutId)) && planFor(data.plan, key).includes(weekday(key))) bonus += RULES.plan;
+    const real = sets.some((s) => !s.workoutId || long.has(s.workoutId));
+    if (real && planFor(data.plan, key).includes(weekday(key))) extra(RULES.plan);
+    if (real && missedBetween(data, trained, lastGym, day)) { extra(RULES.comeback); comebacks++; }
+    if (real || marked) lastGym = day;
     if (LEGS.some((m) => count[m])) legDays++;
     together = Math.max(together, [...lastTrained.values()].filter((d) => day - d < 30).length);
 
@@ -134,7 +209,14 @@ export function computeGame(data, today) {
     const earned = (type) => Math.min(minutes[type], RULES.activityMinutes) * RULES.activity[type];
     const breath = earned('cardio') + earned('team');
     if (breath) gain(endurance, breath, day, RULES.endurance);
-    bonus += earned('home');
+    hit += breath;
+    extra(earned('home'));
+    const week = weekNumber(day), damage = (hits.get(week) ?? 0) + hit;
+    if (hit) hits.set(week, damage);
+    if (key >= RULES.boss.since && trophies.at(-1)?.week !== week && damage >= health(week) - 1e-6) {
+      trophies.push({ ...BOSSES[trophies.length % BOSSES.length], week, date: key });
+      bonus += RULES.boss.reward;
+    }
     breathing += minutes.cardio + minutes.team;
 
     if (!sets.length && !marked && !breath) continue; // растяжка не считается тренировкой
@@ -145,12 +227,17 @@ export function computeGame(data, today) {
 
   const total = [...Object.values(muscles).map((t) => faded(t, now, RULES.strength)), faded(endurance, now, RULES.endurance), bonus]
     .reduce((a, b) => a + b, 0);
-  const streak = currentStreak(weeks, weekNumber(now));
+  const week = weekNumber(now), streak = currentStreak(weeks, week), won = trophies.at(-1)?.week === week;
   return {
     hero: { xp: total, ...levelOf(total, RULES.levelStep.hero) },
-    muscles: Object.fromEntries(Object.entries(muscles).map(([id, t]) => [id, view(t, now, RULES.strength)])),
+    muscles: Object.fromEntries(Object.entries(muscles).map(([id, t]) => [id, { ...view(t, now, RULES.strength), ...charge.at(id) }])),
     endurance: view(endurance, now, RULES.endurance),
-    streak,
+    streak, trophies, comebacks,
+    comeback: missedBetween(data, trained, lastGym, now), // сегодняшняя тренировка исправит пропуск
+    boss: {
+      ...(won ? trophies.at(-1) : BOSSES[trophies.length % BOSSES.length]),
+      won, health: health(week), damage: hits.get(week) ?? 0, days: 7 - weekday(today),
+    },
     achievements: achievements({
       sets: data.sets.length, maxWeight, tons: volume / 1000, legDays, together, records, breathing,
       weeks: longestStreak(weeks), comeback: longestGap > RULES.strength.after ? 1 : 0,
@@ -190,7 +277,7 @@ const achievements = (s) => [
   ['comeback', 'Возвращение', 'Вернись после перерыва больше 3 недель', s.comeback, 1],
 ].map(([id, name, text, value, goal]) => ({ id, name, text, value: Math.min(value, goal), goal, done: value >= goal }));
 
-/** Что изменилось между двумя состояниями: опыт, новые уровни и достижения. */
+/** Что изменилось между двумя состояниями: опыт, новые уровни, достижения, победа и возвращение. */
 export function rewards(before, after) {
   const pairs = [
     ['Герой', before.hero, after.hero],
@@ -202,5 +289,7 @@ export function rewards(before, after) {
     levels: pairs.filter(([, a, b]) => b.level > a.level)
       .map(([name, a, b]) => ({ name, from: a.level, to: b.level, rank: b.rank === a.rank ? null : b.rank })),
     achievements: after.achievements.filter((a, i) => a.done && !before.achievements[i].done),
+    trophy: after.trophies.length > before.trophies.length ? after.trophies.at(-1) : null,
+    comeback: after.comebacks > before.comebacks,
   };
 }
